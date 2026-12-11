@@ -2,7 +2,9 @@
 
 This library (CasualSDRO) is an open-source project that is based on our paper:&#x20;
 
-**_Contextual Distributionally Robust Optimization with Causal and Continuous Structure_** (<https://arxiv.org/abs/2601.11016>).&#x20;
+**_Contextual Distributionally Robust Optimization with Causal and Continuous Structure_** (<https://arxiv.org/abs/2601.11016>).&#x20; 
+
+![](CausalSDRO/Poster-Causal_Contextual_SDRO_01.png)
 
 Citation: 
 ```latex
