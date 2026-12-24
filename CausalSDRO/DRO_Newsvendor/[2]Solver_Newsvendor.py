@@ -2,6 +2,7 @@
    This file solves the Feature-based Newsvendor Problem
 '''
 
+import copy
 import os
 import sys
 
@@ -12,6 +13,7 @@ import pandas as pd
 
 from Optimizers.ERM_Trainer import *
 from Optimizers.CSDRO_Trainer import *
+from Optimizers.Smooth_Trainer import Smooth_Trainer, evaluate_loss, validation_data
 
 from Tools.Data_Generator_Newsvendor import *
 from Tools.Decision_Rules import *
@@ -89,7 +91,38 @@ OUTPUT_DIR = os.path.join(PROJECT_DIR, "Outputs/Outputs_CSDRO")
 if not os.path.exists(OUTPUT_DIR):
     os.makedirs(OUTPUT_DIR)
 
-file_name = "DRO_Newsvendor_all_results.xlsx"
+file_name = "DRO_Newsvendor_all_results_1222.xlsx"
+
+def train_from_smooth(model, model_type, train_loader, params, X_train, Y_train,
+                      X_validation, Y_validation, news_params):
+    best_loss = evaluate_loss(model, X_validation, Y_validation, news_params)
+    best_state = copy.deepcopy(model.state_dict())
+
+    def select_model(candidate, step):
+        nonlocal best_loss, best_state
+        loss = evaluate_loss(candidate, X_validation, Y_validation, news_params)
+        if loss < best_loss:
+            best_loss = loss
+            best_state = copy.deepcopy(candidate.state_dict())
+
+    smooth_trainer = Smooth_Trainer(model, train_loader, params, device, model_type)
+    smooth_trainer.train_smooth(X_train, Y_train, news_params, checkpoint_callback=select_model)
+    model.load_state_dict(best_state)
+
+    # Try the same learning-rate factors as in [3], starting each run from Smooth.
+    best_history = []
+    for factor in (0.03, 0.1, 0.3):
+        trial_params = copy.copy(params)
+        trial_params.LR_alpha *= factor
+        trial_params.warm_start_tracking_samples = 16
+        torch.manual_seed(news_params['seed'] + 10000)
+        trainer = CSDRO_Trainer(copy.deepcopy(model), train_loader, trial_params, device, model_type)
+        previous_loss = best_loss
+        _, history = trainer.train_scsc(X_train, Y_train, news_params, checkpoint_callback=select_model)
+        if best_loss < previous_loss:
+            best_history = history
+    model.load_state_dict(best_state)
+    return model, best_history
 
 '''
     Main Function
@@ -156,6 +189,7 @@ if __name__ == "__main__":
                             # Get normalized data
                             X_train, Y_train, X_test, Y_test, train_loader = data_gen.get_data(params.BATCH_SIZE)
                             F_star = calculate_F_star_saa_news(data_gen, X_test, news_params)
+                            X_validation, Y_validation = validation_data(data_gen)
 
                             # Set decision rules
                             models_to_run = []
@@ -207,10 +241,9 @@ if __name__ == "__main__":
                                     K = params.EPOCHS_SCSC * len(train_loader)
                                     params.setLearningRate(1 / np.sqrt(K), 2 / np.sqrt(K))
                                 set_seed(news_params['seed'])
-                                # Train the DRO model by SCSC
-                                csdro_trainer = CSDRO_Trainer(model_csdro, train_loader, params, device, model_type)
-                                # Return a trained model and a historical loss list
-                                model_csdro, history_scsc = csdro_trainer.train_scsc(X_train, Y_train, news_params)
+                                model_csdro, history_scsc = train_from_smooth(
+                                    model_csdro, model_type, train_loader, params, X_train, Y_train,
+                                    X_validation, Y_validation, news_params)
 
                                 # For these models, evaluate their average loss on testing dataset
                                 F_erm = get_test_loss(model_erm, X_test, Y_test, news_params)
